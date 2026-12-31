@@ -1,5 +1,18 @@
 Changelog for srcset
 
+srcset 0.2.0-beta
+---------------------------------
+- The quality settings now work. Earlier versions ignored srcset.compression_1x and srcset.compression_2x, and thumbnails came out at about 75. With the default settings the 1x image is now 90 (a bigger file) and the 2x image 40 (a smaller file). For the old result, set both settings to 0
+- Because of that, thumbnails are made again the first time each page is loaded
+- The snippet call in the readme works: &image, &w, &h and other phpThumb options can be given one by one. Calls with &input ignored them too. They now count
+- If the thumbnail snippet is missing or gives nothing, the original image is used and the MODX error log says why. Before, the image address came out blank
+- If Image+ gives nothing, the thumbnail is made from the whole image and the error log says why. Before, the image address came out blank
+- An Image+ TV that takes its image from the parent page (@INHERIT) works. Its raw data used to end up in the image address
+- Works with Image+ 3, which stores its images differently
+- No more PHP warnings when an image is missing, and no crash on PHP 8 when the width or height is not a number. The original image is returned instead
+- pThumb is now the recommended thumbnail extra. The old phpThumbOf extra gives no thumbnails on MODX 3
+- Needs PHP 7.4 or newer. Tested on MODX 2.8.10 and MODX 3, with PHP 7.4 to 8.5
+
 srcset 0.1.3-beta
 ---------------------------------
 - Prevent the failed processing of images when the input is empty

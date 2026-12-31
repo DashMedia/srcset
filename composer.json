@@ -17,18 +17,6 @@
         "source": "https://github.com/dashmedia/srcset.git"
     },
     "require": {
-        "php": ">=5.3"
-    },
-    "autoload": {
-        "classmap":["model/"]
-    },
-    "extra": {
-        "package_name": "srcset",
-        "namespace": "srcset",
-        "version": "0.1.3",
-        "release": "beta",
-        "category":"Utility",
-        "docs_path" : "docs/",
-        "seeds_path": ["model/seeds/"]
+        "php": ">=7.4"
     }
 }

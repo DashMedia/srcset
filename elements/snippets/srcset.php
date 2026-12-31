@@ -1,16 +1,18 @@
 <?php
 /**
  * @name srcset
- * @description srcset
+ * @description Makes 1x and 2x thumbnails of an image and returns them for its src and srcset attributes
  *
  * USAGE
  *
- *  [[*tvName:srcset=`w=200&h=100&zc=1`]]
- *  [[*tvName:srcset=`w=200`]]
+ *  <img src="[[*tvName:srcset=`w=200`]]">
+ *  <img src="[[*tvName:srcset=`w=200&h=100&zc=1`]]">
+ *  <img src="[[srcset? &image=`path/to/image.jpg` &w=`200` &h=`100` &zc=`1`]]">
  *
  * Variables
  * ---------
  * @var string $input image path
+ * @var string $image image path, when called as a snippet
  * @var string $options a phpThumb options string
  * @var modX $modx
  * @var array $scriptProperties
@@ -18,15 +20,13 @@
  *
  * @package srcset
  */
-// Your core_path will change depending on whether your code is running on your development environment
-// or on a production environment (deployed via a Transport Package).  Make sure you follow the pattern
-// outlined here. See https://github.com/craftsmancoding/repoman/wiki/Conventions for more info
-// Only do the work if there is actually a file input
-if(!empty($input)){
-    $core_path = $modx->getOption('srcset.core_path', null, MODX_CORE_PATH.'components/srcset/');
-    include_once $core_path .'/vendor/autoload.php';
-    $srcset = new SrcSet($modx, $scriptProperties);
-    return $srcset->getSrc();
-}else{
-    return $input;
+// Only do the work if there is actually an image
+if (empty($input) && empty($image)) {
+    return isset($input) ? $input : '';
 }
+if (!class_exists('SrcSet', false)) {
+    $core_path = $modx->getOption('srcset.core_path', null, MODX_CORE_PATH . 'components/srcset/');
+    require_once rtrim($core_path, '/') . '/model/SrcSet.php';
+}
+$srcset = new SrcSet($modx, $scriptProperties);
+return $srcset->getSrc();
