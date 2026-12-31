@@ -24,9 +24,9 @@ class SrcSet
      */
     private $input;
     /**
-     * @var string $output Final src value containing srcset values as well
+     * @var string $original The image as it was given, before the leading slash is taken off
      */
-    private $output;
+    private $original;
     /**
      * @var array $processedOptions array of values from $options string
      */
@@ -43,6 +43,16 @@ class SrcSet
     private $compression2x;
 
     /**
+     * @var array $optionNames phpThumb options that can be given one by one in a snippet call
+     */
+    private $optionNames = array('w', 'h', 'wp', 'hp', 'wl', 'hl', 'ws', 'hs', 'f', 'q', 'sx', 'sy', 'sw', 'sh', 'zc', 'bg', 'bc', 'fltr', 'ra', 'ar', 'aoe', 'far', 'iar', 'maxb');
+
+    /**
+     * @var array $logged Snippets already reported in this request, so a page of images gives one line in the log
+     */
+    private static $logged = array();
+
+    /**
      * SrcSet constructor.
      * @param modX $modx
      * @param array $scriptProperties
@@ -51,10 +61,10 @@ class SrcSet
     {
         $this->modx = $modx;
         $this->scriptProperties = $scriptProperties;
-        $this->thumbSnippet = $modx->getOption('srcset.thumbnail_snippet');
+        $this->thumbSnippet = (string) $modx->getOption('srcset.thumbnail_snippet');
         $this->min2xRatio = floatval($modx->getOption('srcset.min_2x_ratio'));
-        $this->compression1x = intval($modx->getOption('srcset.$compression1x'));
-        $this->compression2x = intval($modx->getOption('srcset.$compression2x'));
+        $this->compression1x = intval($modx->getOption('srcset.compression_1x'));
+        $this->compression2x = intval($modx->getOption('srcset.compression_2x'));
     }
 
     /**
@@ -62,14 +72,11 @@ class SrcSet
      */
     public function getSrc(){
         $srcStrings = null;
-        $output = '';
         $this->processOptions();
         if(empty($this->processedOptions['w'])&& empty($this->processedOptions['h'])){
             // no valid reference dimension, return original
             return $this->input;
         }
-
-//        $this->imageSize = getimagesize($this->input);
 
         //check if we're dealing with an imagePlus tv
         if(!empty($this->tvName)){
@@ -82,6 +89,10 @@ class SrcSet
 
         if(!is_array($srcStrings)){
             $srcStrings = $this->processImageString();
+        }
+
+        if(!is_array($srcStrings)){
+            return $this->original;
         }
 
         foreach($srcStrings as &$imageString){
@@ -106,22 +117,30 @@ class SrcSet
         $this->tvName = $this->modx->getOption('tvName', $this->scriptProperties, $this->tvName);
 
         //current resource ID
-        $this->id = $this->modx->resource->get('id');
+        $this->id = $this->modx->resource ? $this->modx->resource->get('id') : 0;
         //check if ID has been manually passed, overrides assumed ID
         $this->id = $this->modx->getOption('id', $this->scriptProperties,$this->id );
 
         //check if image has been explicitly set
         $this->input = $this->modx->getOption('image', $this->scriptProperties);
         //override with input value (output modifier usage)
-        $this->input = $this->modx->getOption('input', $this->scriptProperties, $this->input);
+        $this->input = $this->modx->getOption('input', $this->scriptProperties, $this->input, true);
 
-        $this->input = ltrim($this->input, '/\\');
+        $this->original = (string) $this->input;
+        $this->input = ltrim($this->original, '/\\');
         //default options
         $this->processedOptions = array(
             'q' => $this->compression1x
         );
 
-        $options = $this->modx->getOption('options', $this->scriptProperties);
+        //options given one by one (snippet usage), the options string wins over these
+        foreach ($this->optionNames as $name) {
+            if(!empty($this->scriptProperties[$name]) && is_scalar($this->scriptProperties[$name])){
+                $this->processedOptions[$name] = $this->scriptProperties[$name];
+            }
+        }
+
+        $options = (string) $this->modx->getOption('options', $this->scriptProperties);
         $options = explode('&', $options);
         foreach ($options as $option) {
             $vars = explode('=',$option);
@@ -130,6 +149,12 @@ class SrcSet
             }
         }
 
+        //a width or height that isn't a whole number above 0 can't be used
+        foreach (array('w', 'h') as $name) {
+            if(isset($this->processedOptions[$name]) && intval($this->processedOptions[$name]) < 1){
+                unset($this->processedOptions[$name]);
+            }
+        }
     }
 
 
@@ -138,56 +163,103 @@ class SrcSet
      * @return array|null SrcStrings
      */
     private function processImagePlus($inputTv){
-        $output = null;
-        $tvValue = json_decode($inputTv->getValue($this->id));
-        if(!empty($tvValue) && !empty($tvValue->sourceImg->src)){
-            //valid image+ variable
-            $output = array();
-            $this->imageSize = array(
-                $tvValue->crop->width,
-                $tvValue->crop->height
-            );
-            $imagePlusOptions = array(
-                'tvname'=> $inputTv->get('name'),
-                'type'=>'thumb',
-                'docid'=>$this->id
-            );
-            $imagePlusOptions['options'] = $this->getOptionStrings();
-            $output['x1'] = $this->modx->runSnippet('ImagePlus', $imagePlusOptions);
-            if($this->is2x()){
-                $options2x = $this->get2xOptions();
-                $imagePlusOptions['options'] = $this->getOptionStrings($options2x);
-
-                $output['x2'] = $this->modx->runSnippet('ImagePlus', $imagePlusOptions);
-            }
+        $tvValue = json_decode((string) $inputTv->processBindings($inputTv->getValue($this->id), $this->id), true);
+        if(!empty($tvValue['sourceImg']['src'])){
+            //Image+ 2
+            $crop = isset($tvValue['crop']) ? $tvValue['crop'] : array();
+            $image = $tvValue['sourceImg']['src'];
+            $width = 'width';
+            $height = 'height';
+        } elseif(!empty($tvValue['image']) && strpos($this->input, '{') === 0){
+            //Image+ 3, unless the TV's own output settings have already made an image address of it
+            $crop = !empty($tvValue['sizes']) ? reset($tvValue['sizes']) : array();
+            $image = $tvValue['image'];
+            $width = 'cropWidth';
+            $height = 'cropHeight';
+        } else {
+            return null;
         }
-        return $output;
+        $this->imageSize = array(
+            isset($crop[$width]) ? intval($crop[$width]) : 0,
+            isset($crop[$height]) ? intval($crop[$height]) : 0
+        );
+        $srcStrings = $this->getSrcStrings('ImagePlus', array(
+            'tvname'=> $inputTv->get('name'),
+            'type'=>'thumb', //Image+ 2: only the address
+            'tpl'=>'', //Image+ 3: only the address
+            'docid'=>$this->id
+        ));
+        if(!$srcStrings && strpos($this->input, '{') === 0){
+            //no crop, and the input is the TV's raw value: carry on with the whole image
+            $page = $this->modx->getObject('modResource', (int) $this->id);
+            $source = $inputTv->getSource($page ? $page->get('context_key') : $this->modx->context->get('key'));
+            if($source && !preg_match('/^(https?:)?\/\//i', $image)){
+                $source->initialize();
+                $image = $source->prepareOutputUrl($image);
+            }
+            $this->original = $image;
+            $this->input = ltrim($this->original, '/\\');
+        }
+        return $srcStrings;
     }
 
+    /**
+     * @return array|null SrcStrings
+     */
     private function processImageString(){
-        $srcStrings = array();
-
-        $this->imageSize = getimagesize($this->input);
-        $snippetOptions = array(
+        $this->imageSize = $this->getImageSize();
+        return $this->getSrcStrings($this->thumbSnippet, array(
             'input' => $this->input
-        );
+        ));
+    }
 
-        $optionStrings = $this->getOptionStrings();
-
-        $snippetOptions['options'] = $optionStrings;
-
-        $srcStrings['x1'] = $this->modx->runSnippet($this->thumbSnippet, $snippetOptions);
-
-        if($this->is2x()){
-            $options2x = $this->get2xOptions();
-            $optionStrings = $this->getOptionStrings($options2x);
-
-            $snippetOptions['options'] = $optionStrings;
-
-            $srcStrings['x2'] = $this->modx->runSnippet($this->thumbSnippet, $snippetOptions);
+    /**
+     * @return array width and height, 0 and 0 if the image can't be read
+     */
+    private function getImageSize(){
+        if($this->input === ''){
+            return array(0, 0);
         }
+        //a missing image is not worth a PHP warning. MODX logs those even after an @
+        set_error_handler(function () {
+            return true;
+        });
+        $size = getimagesize($this->input);
+        restore_error_handler();
+        return $size ? $size : array(0, 0);
+    }
 
-        return $srcStrings;
+    /**
+     * @param string $snippet Name of the snippet that makes the thumbnails
+     * @param array $snippetOptions Its properties, without the options string
+     * @return array|null SrcStrings, null if there is no thumbnail
+     */
+    private function getSrcStrings($snippet, $snippetOptions){
+        $snippetOptions['options'] = $this->getOptionStrings();
+        $srcStrings = array(
+            'x1' => (string) $this->modx->runSnippet($snippet, $snippetOptions)
+        );
+        if($srcStrings['x1'] !== '' && $this->is2x()){
+            $snippetOptions['options'] = $this->getOptionStrings($this->get2xOptions());
+            $srcStrings['x2'] = (string) $this->modx->runSnippet($snippet, $snippetOptions);
+        }
+        if(in_array('', $srcStrings, true)){
+            $this->logNoThumbnail($snippet);
+            unset($srcStrings['x2']);
+        }
+        return $srcStrings['x1'] !== '' ? $srcStrings : null;
+    }
+
+    private function logNoThumbnail($snippet){
+        if(isset(self::$logged[$snippet])){
+            return;
+        }
+        self::$logged[$snippet] = true;
+        $advice = $snippet === $this->thumbSnippet
+            ? 'Install pThumb, or put the name of your thumbnail snippet in the system setting srcset.thumbnail_snippet.'
+            : 'Check that Image+ is installed.';
+        $modx = $this->modx;
+        $modx->log($modx::LOG_LEVEL_ERROR, "[srcset] The snippet \"{$snippet}\" is missing or gave no thumbnail for {$this->original}. {$advice}");
     }
 
     private function get2xOptions(){
